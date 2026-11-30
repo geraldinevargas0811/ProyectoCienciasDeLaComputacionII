@@ -316,7 +316,6 @@ export default function ResiduesPage() {
           {created && (
             <OperationsBlock
               unlimited
-              disabled={!searchEnabled}
               manualLabel="Claves (A–Z)"
               placeholder="P, R, A"
               insertLabel="Añadir"
@@ -328,7 +327,7 @@ export default function ResiduesPage() {
               onGenerate={generateAuto}
               actionLabel={playing ? 'Construyendo…' : 'Construir árbol'}
               onAction={build}
-              actionDisabled={playing}
+              actionDisabled={playing || keys.length === 0}
               onSearch={runSearch}
               onClear={runClear}
               onSave={saveStructure}
