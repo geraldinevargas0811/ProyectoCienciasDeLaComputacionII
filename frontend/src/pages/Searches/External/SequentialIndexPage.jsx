@@ -5,9 +5,10 @@ import IndexFileViz from '../../../components/external/IndexFileViz';
 import ExplanationPanel from '../../../components/external/ExplanationPanel';
 import ExternalResult from '../../../components/external/ExternalResult';
 import { useStepPlayer } from '../../../components/external/useStepPlayer';
-import { randomRecords, validKey, keyLengthError } from '../../../utils/external/dataGenerators';
+import { randomRecordsExcluding, validKey, keyLengthError } from '../../../utils/external/dataGenerators';
 import { sqrtBlockSize, sortByKey } from '../../../utils/external/fileBlocks';
 import { buildSparseIndex, sequentialIndexSearch } from '../../../utils/external/sequentialIndex';
+import { downloadStructure, validSavedRecords } from '../../../utils/external/persistence';
 
 const digitsOnly = (value) => String(value ?? '').replace(/\D/g, '');
 const keySizeOptions = [
@@ -27,7 +28,7 @@ export default function SequentialIndexPage() {
   const [timeMs, setTimeMs] = useState(null);
   const [lastTarget, setLastTarget] = useState(null);
 
-  const blockSize = records && records.length ? sqrtBlockSize(records.length) : sqrtBlockSize(Number(count) || 1);
+  const blockSize = sqrtBlockSize(Number(count) || 1);
   const sorted = useMemo(() => (records && records.length ? sortByKey(records) : []), [records]);
   const indexEntries = useMemo(() => (records && records.length ? buildSparseIndex(sorted, blockSize) : []), [sorted, blockSize]);
 
@@ -49,9 +50,9 @@ export default function SequentialIndexPage() {
     if (!records) return { type: 'error', text: 'Crea la estructura antes de generar registros.' };
     const n = (Number(count) || 0) - records.length;
     if (n <= 0) return { type: 'error', text: 'La estructura está completa.' };
-    const generated = randomRecords(n, Number(digits));
+    const generated = randomRecordsExcluding(n, Number(digits), records.map((record) => record.key));
     if (!generated) return { type: 'error', text: `No es posible generar ${n} claves únicas de ${digits} dígitos.` };
-    setRecords(sortByKey(generated));
+    setRecords(sortByKey([...records, ...generated]));
     setResult(null);
     return { type: 'success', text: `${n} registros aleatorios generados y ordenados por clave.` };
   };
@@ -85,6 +86,22 @@ export default function SequentialIndexPage() {
     return { type: 'success', text: 'Estructura vacía: lista para ingresar nuevos datos.' };
   };
 
+  const saveFile = () => {
+    if (!loaded) return { type: 'error', text: 'Crea la estructura antes de guardar.' };
+    downloadStructure('busqueda-secuencial-indice', { count: Number(count), digits: Number(digits) }, sorted);
+    return { type: 'success', text: 'Estructura ordenada e índice reconstruible guardados en formato JSON.' };
+  };
+
+  const loadFile = (payload) => {
+    if (!validSavedRecords(payload, 'busqueda-secuencial-indice')) return { type: 'error', text: 'El archivo no corresponde a una búsqueda secuencial con índices.' };
+    const nextCount = Number(payload.params?.count);
+    const nextDigits = Number(payload.params?.digits);
+    const keys = payload.records.map((record) => record.key);
+    if (!Number.isInteger(nextCount) || nextCount < 1 || payload.records.length > nextCount || ![1, 2, 3, 4].includes(nextDigits) || new Set(keys).size !== keys.length || keys.some((key) => !validKey(key, nextDigits))) return { type: 'error', text: 'El archivo contiene una estructura inconsistente.' };
+    setCount(String(nextCount)); setDigits(String(nextDigits)); setRecords(sortByKey(payload.records)); setResult(null); setMessage({ type: 'success', text: 'Estructura ordenada cargada; el índice se reconstruyó correctamente.' });
+    return { type: 'success', text: 'Estructura ordenada cargada; el índice se reconstruyó correctamente.' };
+  };
+
   const meta = [
     step?.type === 'index' ? `Índice consultado: ${step.indexReads} entrada(s)` : null,
     step?.block != null ? `Bloque leído: ${step.block + 1}` : null,
@@ -101,15 +118,15 @@ export default function SequentialIndexPage() {
             <section className="panel">
               <h2>Crear estructura</h2>
               <div className="form-grid">
-                <label>Tamaño de la estructura (N)<input type="number" min="1" step="1" inputMode="numeric" value={count} onChange={(event) => setCount(digitsOnly(event.target.value))} /></label>
-                <label>Tamaño de las claves<select value={digits} onChange={(event) => setDigits(event.target.value)}>{keySizeOptions.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+                <label>Tamaño de la estructura (N)<input type="number" min="1" step="1" inputMode="numeric" value={count} disabled={loaded} onChange={(event) => setCount(digitsOnly(event.target.value))} /></label>
+                <label>Tamaño de las claves<select value={digits} disabled={loaded} onChange={(event) => setDigits(event.target.value)}>{keySizeOptions.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
               </div>
               <p className="notice">El índice se construye con la última clave de cada bloque y apunta al bloque donde podría estar la clave buscada.</p>
               {message && <p className={`validation-message validation-message--${message.type}`} role="status">{message.text}</p>}
               <Button onClick={createFile}>Crear estructura</Button>
             </section>
             {loaded && (
-              <OperationsBlock insertedCount={records?.length ?? 0} total={Number(count) || 0} onInsert={insertManual} onGenerate={generate} onSearch={runSearch} onClear={clearFile} maxKeyLength={Number(digits)} />
+              <OperationsBlock insertedCount={records?.length ?? 0} total={Number(count) || 0} onInsert={insertManual} onGenerate={generate} onSearch={runSearch} onClear={clearFile} onSave={saveFile} onLoad={loadFile} maxKeyLength={4} manualMaxLength={4} />
             )}
             {result && <ExternalResult result={{ ...result, key: lastTarget }} timeMs={timeMs} />}
           </div>

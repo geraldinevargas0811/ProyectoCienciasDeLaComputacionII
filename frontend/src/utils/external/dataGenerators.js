@@ -22,6 +22,20 @@ export function randomRecords(count, digits) {
   return keys ? makeRecords(keys) : null;
 }
 
+/** Genera registros únicos evitando claves que ya existen en el archivo. */
+export function randomRecordsExcluding(count, digits, existingKeys = []) {
+  const minimum = digits === 1 ? 0 : 10 ** (digits - 1);
+  const available = 10 ** digits - minimum - new Set(existingKeys).size;
+  if (count > available) return null;
+  const excluded = new Set(existingKeys);
+  const keys = new Set();
+  while (keys.size < count) {
+    const key = String(Math.floor(Math.random() * (10 ** digits - minimum)) + minimum);
+    if (!excluded.has(key)) keys.add(key);
+  }
+  return makeRecords([...keys]);
+}
+
 /** Verifica que un valor sea numérico y tenga exactamente `digits` dígitos. */
 export function validKey(value, digits) {
   return new RegExp(`^\\d{${Number(digits)}}$`).test(String(value ?? ''));

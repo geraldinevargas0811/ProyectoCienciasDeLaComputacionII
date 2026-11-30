@@ -34,7 +34,7 @@ function fraction(frequency, total) {
 }
 
 // Nodo hoja: representa un carácter del alfabeto.
-function makeLeaf(character, frequency, total, step) {
+function makeLeaf(character, frequency, total, step, order) {
   return {
     id: nextId(),
     character,
@@ -46,11 +46,12 @@ function makeLeaf(character, frequency, total, step) {
     right: null,
     step,           // paso (visible) en el que aparece dentro del árbol
     code: null,     // se asigna tras recorrer el árbol
+    order,          // orden de primera aparición, como desempate de la referencia
   };
 }
 
 // Nodo interno: combina dos nodos (izquierda = bit 0, derecha = bit 1).
-function makeInternal(left, right, total, step) {
+function makeInternal(left, right, total, step, order) {
   const frequency = left.frequency + right.frequency;
   return {
     id: nextId(),
@@ -63,6 +64,7 @@ function makeInternal(left, right, total, step) {
     right,
     step,
     code: null,
+    order,
   };
 }
 
@@ -97,19 +99,21 @@ export function buildHuffman(chars) {
   const { total } = freq;
 
   // Forest inicial: una hoja por carácter (orden de aparición).
-  const forest = freq.ordered.map((entry) => makeLeaf(entry.character, entry.count, total, 0));
+  const firstAppearance = new Map(freq.raw.map(({ character }, index) => [character, index]));
+  const forest = freq.ordered.map((entry) => makeLeaf(entry.character, entry.count, total, 0, firstAppearance.get(entry.character)));
 
   const sumSteps = [];
   let forestSnapshot = forest.map((n) => n);
   let stepOrder = 0;
+  let creationOrder = forest.length;
 
   while (forest.length > 1) {
     // Se toman las dos frecuencias menores (orders estables: empates por creación).
-    forest.sort((a, b) => a.frequency - b.frequency);
+    forest.sort((a, b) => a.frequency - b.frequency || a.order - b.order);
     const a = forest.shift();
     const b = forest.shift();
     stepOrder += 1;
-    const parent = makeInternal(a, b, total, stepOrder);
+    const parent = makeInternal(a, b, total, stepOrder, creationOrder++);
     parent.left = a;
     parent.right = b;
     forest.push(parent);
@@ -186,6 +190,7 @@ export function buildHuffman(chars) {
     table,
     encodedChars,
     encoded,
+    decoded: decodeText(root, encoded),
     equation,
   };
 }
@@ -255,16 +260,36 @@ export function encodeText(tree, text) {
   const missing = [];
   const results = [...text].map((c) => {
     const found = findCharCode(tree, c);
-    if (!found) missing.push(c);
+    if (found === null) missing.push(c);
     return { character: c, code: found ?? null, found: Boolean(found) };
   });
   const full = results.map((r) => r.code ?? '?').join('');
   return { results, missing: [...new Set(missing)], full, length: results.length, bits: full.length };
 }
 
+// Decodifica recorriendo el mismo árbol real usado para asignar los códigos.
+export function decodeText(tree, bits) {
+  if (!tree) return { text: '', valid: bits.length === 0, error: bits.length ? 'No hay árbol para decodificar.' : null };
+  if (!/^[01]*$/.test(bits)) return { text: '', valid: false, error: 'La secuencia solo puede contener 0 y 1.' };
+  if (tree.isLeaf) {
+    return bits.split('').every((bit) => bit === '0')
+      ? { text: tree.character.repeat(bits.length), valid: true, error: null }
+      : { text: '', valid: false, error: 'El código del único carácter es 0.' };
+  }
+  let node = tree;
+  let text = '';
+  for (const bit of bits) {
+    node = bit === '0' ? node.left : node.right;
+    if (!node) return { text, valid: false, error: 'La secuencia no corresponde a una rama del árbol.' };
+    if (node.isLeaf) { text += node.character; node = tree; }
+  }
+  if (node !== tree) return { text, valid: false, error: 'La secuencia termina antes de completar un código.' };
+  return { text, valid: true, error: null };
+}
+
 function findCharCode(root, character) {
   const walk = (node, bits) => {
-    if (node.isLeaf) return node.character === character ? bits : null;
+    if (node.isLeaf) return node.character === character ? (bits || node.code || '0') : null;
     return walk(node.left, `${bits}0`) || (node.right ? walk(node.right, `${bits}1`) : null);
   };
   return root ? walk(root, '') : null;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '../common/UI';
 
 const digitsOnly = (value) => value.replace(/\D/g, '');
@@ -135,6 +135,8 @@ export function OperationsBlock({
   onSearch,
   onDelete,
   onClear,
+  onSave,
+  onLoad,
   actionLabel = null,
   onAction = null,
   actionDisabled = false,
@@ -148,6 +150,7 @@ export function OperationsBlock({
   const [searchKey, setSearchKey] = useState('');
   const [deleteKey, setDeleteKey] = useState('');
   const [message, setMessage] = useState(null);
+  const fileInput = useRef(null);
   const remaining = Math.max(total - insertedCount, 0);
   const ready = unlimited ? !busy : !busy && remaining > 0;
   const submit = async () => {
@@ -168,7 +171,24 @@ export function OperationsBlock({
     const response = await onDelete?.(deleteKey);
     if (response) setMessage(response);
   };
-  const runClear = async () => { const response = await onClear?.(); if (response) setMessage(response); };
+  const resetOperationFields = () => { setInputValue(''); setSearchKey(''); setDeleteKey(''); setMode('manual'); };
+  const runClear = async () => {
+    const response = await onClear?.();
+    if (response) setMessage(response);
+    if (response?.type === 'success') resetOperationFields();
+  };
+  const save = async () => { const response = await onSave?.(); if (response) setMessage(response); };
+  const load = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const payload = JSON.parse(await file.text());
+      const response = await onLoad?.(payload);
+      if (response) setMessage(response);
+      if (response?.type === 'success') resetOperationFields();
+    } catch { setMessage({ type: 'error', text: 'El archivo no contiene una estructura JSON válida.' }); }
+    event.target.value = '';
+  };
   const runAction = async () => { const response = await onAction?.(); if (response) setMessage(response); };
   const showIngreso = Boolean(onInsert && onGenerate);
   return <section className="panel">
@@ -212,6 +232,10 @@ export function OperationsBlock({
       </div>
     )}
     {onClear && <Button variant="secondary" disabled={clearLocked ? disabled : false} className="operation-clear" onClick={runClear}>{clearLabel}</Button>}
+    {(onSave || onLoad) && <div className="operation">
+      {onSave && <Button variant="secondary" disabled={disabled} onClick={save}>Guardar</Button>}
+      {onLoad && <><input ref={fileInput} type="file" accept="application/json,.json" onChange={load} hidden /><Button variant="secondary" disabled={disabled} onClick={() => fileInput.current?.click()}>Cargar</Button></>}
+    </div>}
     {message && <p className={`validation-message validation-message--${message.type}`} role="status">{message.text}</p>}
   </section>;
 }

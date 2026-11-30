@@ -12,7 +12,7 @@
 // desbordamiento enlazados. El desplazamiento/recorrido dentro de la cubeta
 // se muestra paso a paso y cada bloque leído cuenta como un acceso a disco.
 
-import { hashKey } from './hashFunctions';
+import { hashKey } from './hashFunctions.js';
 
 /** Copia profunda del directorio de cubetas para congelar el estado de cada paso. */
 export function cloneDirectory(directory) {

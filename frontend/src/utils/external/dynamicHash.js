@@ -18,6 +18,89 @@
 const hashFor = (key, m) => (parseInt(key, 10) % m) + 1;
 const countRecords = (buckets) => buckets.reduce((acc, b) => acc + b.length, 0);
 const cloneBuckets = (buckets) => buckets.map((b) => [...b]);
+export const DYNAMIC_BUCKET_CAPACITY = 3;
+export const DYNAMIC_EXPANSION_THRESHOLD = 0.82;
+export const DYNAMIC_REDUCTION_THRESHOLD = 1.25;
+
+const occupancy = (buckets) => countRecords(buckets) / (buckets.length * DYNAMIC_BUCKET_CAPACITY);
+
+// El taller define dos expansiones parciales por cada duplicación: N → 1.5N → 2N.
+// Así se obtiene la secuencia 2, 3, 4, 6, 8, 12, 16… (para N=2).
+function partialSize(initial, stage) {
+  const factor = (stage % 2 ? 1.5 : 1) * (2 ** Math.floor(stage / 2));
+  return Math.round(initial * factor);
+}
+
+function nextPartialSize(current, initial) {
+  for (let stage = 1; stage <= 128; stage += 1) {
+    const candidate = partialSize(initial, stage);
+    if (candidate > current) return candidate;
+  }
+  throw new Error('No se pudo calcular el siguiente tamaño del directorio.');
+}
+
+function previousPartialSize(current, initial) {
+  let previous = initial;
+  for (let stage = 1; stage <= 128; stage += 1) {
+    const candidate = partialSize(initial, stage);
+    if (candidate === current) return previous;
+    if (candidate > current) break;
+    previous = candidate;
+  }
+  // Un directorio guardado por esta aplicación siempre pertenece a la secuencia.
+  // Mantener el error explícito evita aplicar una reducción arbitraria a archivos inválidos.
+  throw new Error('El tamaño actual no pertenece a la secuencia de expansiones parciales.');
+}
+
+/** Ejecuta una operación CRUD sobre el directorio dinámico vigente. */
+export function applyDynamicOperation({ buckets, key, action, mode = 'total', initial = 2, high = DYNAMIC_EXPANSION_THRESHOLD, low = DYNAMIC_REDUCTION_THRESHOLD, accesses = 0 }) {
+  let current = cloneBuckets(buckets);
+  let M = current.length;
+  let reads = accesses;
+  const steps = [];
+  const snapshot = () => cloneBuckets(current);
+  const density = () => occupancy(current).toFixed(2);
+  const addStep = (kind, details = {}) => steps.push({ kind, M, accesses: reads, buckets: snapshot(), density: density(), ...details });
+  const all = current.flat();
+  const existing = all.includes(String(key));
+  if (action === 'insert' && existing) return { ok: false, found: true, steps, buckets: current, accesses: reads, text: `La clave ${key} ya existe.` };
+  const position = (Number(key) % M) + 1;
+  if (action === 'search') {
+    reads += 1;
+    const found = current[position - 1]?.includes(String(key)) ?? false;
+    addStep('search', { key: String(key), position, found, description: found ? `Clave ${key} encontrada en la cubeta ${position}.` : `Clave ${key} no encontrada en la cubeta ${position}.` });
+    return { ok: true, found, steps, buckets: current, accesses: reads, records: countRecords(current), M, density: density(), text: found ? `Clave ${key} encontrada.` : `Clave ${key} no está en la estructura.` };
+  }
+  if (action === 'delete' && !existing) {
+    reads += 1;
+    addStep('search', { key: String(key), position, found: false, description: `No se encontró la clave ${key} en la cubeta ${position}; no se modificó el archivo.` });
+    return { ok: false, found: false, steps, buckets: current, accesses: reads, text: `La clave ${key} no está en la estructura.` };
+  }
+  reads += 1;
+  if (action === 'insert') current[position - 1].push(String(key));
+  else if (action === 'delete') current = current.map((bucket) => bucket.filter((value) => value !== String(key)));
+  addStep(action === 'insert' ? 'insert' : 'remove', {
+    key: String(key), position, found: true,
+    description: action === 'insert' ? `Clave ${key} insertada en la cubeta ${position} usando H(K) = (K mod ${M}) + 1.` : action === 'delete' ? `Clave ${key} eliminada de la estructura.` : `Clave ${key} encontrada en la cubeta ${position}.`,
+  });
+  const resize = (kind, nextM) => {
+    const before = M; const entries = current.flat();
+    current = Array.from({ length: nextM }, () => []);
+    entries.forEach((entry) => current[(Number(entry) % nextM)] .push(entry));
+    M = nextM; reads += entries.length * 2;
+    addStep(kind, { Mfrom: before, Mto: M, mode, moved: entries.length, kept: 0, description: `${kind === 'expansion' ? 'Expansión' : 'Reducción'} ${mode === 'total' ? 'total' : 'parcial'}: se reorganizaron ${entries.length} registro(s) (${before} → ${M} cubetas).` });
+  };
+  if (action === 'insert') {
+    while (occupancy(current) >= high) resize('expansion', mode === 'total' ? M * 2 : nextPartialSize(M, Number(initial)));
+  } else if (action === 'delete') {
+    while (M > initial) {
+      const smaller = mode === 'total' ? Math.max(Number(initial), Math.floor(M / 2)) : previousPartialSize(M, Number(initial));
+      if (smaller === M || countRecords(current) / (smaller * DYNAMIC_BUCKET_CAPACITY) >= low) break;
+      resize('reduction', smaller);
+    }
+  }
+  return { ok: true, found: action !== 'insert', steps, buckets: current, accesses: reads, records: countRecords(current), M, density: density() };
+}
 
 /**
  * Ejecuta la simulación dinámica completa y devuelve los pasos.
@@ -29,14 +112,14 @@ const cloneBuckets = (buckets) => buckets.map((b) => [...b]);
  *   low            umbral de densidad que dispara la reducción.
  *   reduce         true → después de insertar elimina claves para provocar reducciones.
  */
-export function runDynamicSim({ keys, initial, mode = 'total', high = 0.75, low = 0.4, reduce = false }) {
+export function runDynamicSim({ keys, initial, mode = 'total', high = DYNAMIC_EXPANSION_THRESHOLD, low = DYNAMIC_REDUCTION_THRESHOLD, reduce = false }) {
   let M = initial;
   let expansions = 0;
   let buckets = Array.from({ length: M }, () => []);
   let accesses = 0;
   const steps = [];
   const snapshot = () => cloneBuckets(buckets);
-  const density = () => countRecords(buckets) / M;
+  const density = () => occupancy(buckets);
   const formula = mode === 'total' ? 'T = 2^c · N' : 'T ≈ (1.5)^c · N';
 
   steps.push({
@@ -66,22 +149,13 @@ export function runDynamicSim({ keys, initial, mode = 'total', high = 0.75, low 
       M *= 2;
       expansions += 1;
     } else {
-      // Solo se redistribuyen los registros de las cubetas saturadas.
-      const average = before / M;
-      const newM = Math.max(M + 1, Math.round(M * 1.5));
-      const next = Array.from({ length: newM }, () => []);
-      const toMove = [];
-      buckets.forEach((block, index) => {
-        if (block.length > average) {
-          toMove.push(...block);
-          moved += block.length;
-        } else {
-          next[index] = [...block];
-          kept += 1;
-        }
-      });
-      toMove.forEach((key) => { next[hashFor(key, newM) - 1].push(key); });
-      buckets = next;
+      // El material académico define el tamaño por etapas y vuelve a calcular
+      // H(K) para TODAS las claves cada vez que cambia el módulo.
+      const newM = nextPartialSize(M, initial);
+      const all = buckets.flat();
+      buckets = Array.from({ length: newM }, () => []);
+      all.forEach((key) => { buckets[hashFor(key, newM) - 1].push(key); });
+      moved = all.length;
       M = newM;
       expansions += 1;
     }
@@ -101,7 +175,7 @@ export function runDynamicSim({ keys, initial, mode = 'total', high = 0.75, low 
       density: density().toFixed(2),
       description: mode === 'total'
         ? `EXPANSIÓN TOTAL: la densidad alcanzó el umbral (${high}). T = 2^${expansions} · ${initial} = ${M} cubetas: se duplica el directorio y se redistribuyen TODOS los registros (${before}). Accesos: ${beforeAccesses} antes → ${accesses} después (la redistribución relee y reescribe cada registro).`
-        : `EXPANSIÓN PARCIAL: la densidad alcanzó el umbral (${high}). T ≈ (1.5)^${expansions} · ${initial} ≈ ${M} cubetas: el directorio crece ~50% pero SOLO se redistribuyen los registros de las cubetas saturadas (${moved}); ${kept} cubeta(s) permanecen intactas. Accesos: ${beforeAccesses} antes → ${accesses} después.`,
+        : `EXPANSIÓN PARCIAL: la densidad alcanzó el umbral (${high}). El directorio avanza a ${M} cubetas en la secuencia parcial y se recalcula H(K) para todas las claves (${moved}). Accesos: ${beforeAccesses} antes → ${accesses} después.`,
     });
   };
 
@@ -124,21 +198,12 @@ export function runDynamicSim({ keys, initial, mode = 'total', high = 0.75, low 
       M = half;
     } else {
       // Se reduce ≈ 1/1.5 y se reorganizan solo las cubetas poco ocupadas.
-      const average = before / M;
-      const newM = Math.max(initial, Math.round(M / 1.5));
+      const newM = previousPartialSize(M, initial);
       if (newM >= M) return;
       const next = Array.from({ length: newM }, () => []);
-      const toMove = [];
-      buckets.forEach((block, index) => {
-        if (block.length <= average) {
-          toMove.push(...block);
-          moved += block.length;
-        } else {
-          next[index] = [...block];
-          kept += 1;
-        }
-      });
-      toMove.forEach((key) => { next[hashFor(key, newM) - 1].push(key); });
+      const all = buckets.flat();
+      all.forEach((key) => { next[hashFor(key, newM) - 1].push(key); });
+      moved = all.length;
       buckets = next;
       M = newM;
     }
@@ -159,7 +224,7 @@ export function runDynamicSim({ keys, initial, mode = 'total', high = 0.75, low 
       density: density().toFixed(2),
       description: mode === 'total'
         ? `REDUCCIÓN TOTAL: la densidad bajó del umbral (${low}). El directorio se reduce a la mitad (${Mfrom} → ${M} cubetas) y todos los registros (${before}) se redistribuyen. Accesos: ${beforeAccesses} antes → ${accesses} después. Es el proceso contrario a una expansión total.`
-        : `REDUCCIÓN PARCIAL: la densidad bajó del umbral (${low}). El directorio se reduce ≈ 1/1.5 (${Mfrom} → ${M}) y SOLO se reorganizan los registros de las cubetas poco ocupadas (${moved}); ${kept} cubeta(s) permanecen. Accesos: ${beforeAccesses} antes → ${accesses} después. Es el proceso contrario a una expansión parcial.`,
+        : `REDUCCIÓN PARCIAL: la ocupación hipotética del siguiente tamaño queda por debajo de ${low}. El directorio retrocede en la secuencia parcial (${Mfrom} → ${M}) y se recalcula H(K) para todas las claves (${moved}). Accesos: ${beforeAccesses} antes → ${accesses} después.`,
     });
   };
 
@@ -215,7 +280,11 @@ export function runDynamicSim({ keys, initial, mode = 'total', high = 0.75, low 
         density: currentDensity.toFixed(2),
         description: `Se elimina la clave ${key} del archivo. Densidad actual: ${currentDensity.toFixed(2)}.`,
       });
-      if (currentDensity <= low) reduceFile();
+      while (M > initial) {
+        const smaller = mode === 'total' ? Math.max(initial, Math.floor(M / 2)) : previousPartialSize(M, initial);
+        if (countRecords(buckets) / (smaller * DYNAMIC_BUCKET_CAPACITY) >= low) break;
+        reduceFile();
+      }
     });
   }
 

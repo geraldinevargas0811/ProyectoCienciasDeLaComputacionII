@@ -1,0 +1,11 @@
+{
+  "tipo": "grafo_principal",
+  "grafo": {
+    "vertices": ["U", "V", "W"],
+    "aristas": [
+      { "nombre": "uv", "inicio": "U", "fin": "V" },
+      { "nombre": "vw", "inicio": "V", "fin": "W" }
+    ],
+    "dirigido": false
+  }
+}

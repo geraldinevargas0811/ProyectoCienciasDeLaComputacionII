@@ -6,9 +6,10 @@ import BucketDirectory from '../../../components/external/BucketDirectory';
 import ExplanationPanel from '../../../components/external/ExplanationPanel';
 import Tabs from '../../../components/external/Tabs';
 import { useStepPlayer } from '../../../components/external/useStepPlayer';
-import { generateKeys, validKey, keyLengthError } from '../../../utils/external/dataGenerators';
-import { computeHashTable, HASH_ORDER } from '../../../utils/external/hashFunctions';
-import { buildBucketFile } from '../../../utils/external/buckets';
+import { randomRecordsExcluding, validKey, keyLengthError } from '../../../utils/external/dataGenerators';
+import { HASH_ORDER } from '../../../utils/external/hashFunctions';
+import { buildBucketFile, searchBucketFile } from '../../../utils/external/buckets';
+import { downloadStructure, validSavedRecords } from '../../../utils/external/persistence';
 
 const digitOptions = [
   ['1', '1 dígito'],
@@ -36,12 +37,11 @@ export default function FuncHashPage() {
   const [created, setCreated] = useState(false);
   const [createMessage, setCreateMessage] = useState(null);
 
-  const [hashResult, setHashResult] = useState(null);
   const [bucketData, setBucketData] = useState(null);
 
   const activeFunction = tab;
 
-  const shownSteps = bucketData ? bucketData.steps : (hashResult ? hashResult.steps : []);
+  const shownSteps = bucketData?.steps ?? [];
   const total = shownSteps.length;
   const player = useStepPlayer(total);
   const step = shownSteps[player.stepIndex];
@@ -58,19 +58,23 @@ export default function FuncHashPage() {
     return map;
   })();
   const gridActivePosition = step?.type === 'insert' ? step.position : undefined;
+  const finalPositions = bucketData?.directory?.reduce((positions, bucket, index) => {
+    const stored = bucket.blocks.flat();
+    if (stored.length) positions[index + 1] = stored;
+    return positions;
+  }, {}) ?? {};
 
   useEffect(() => {
-    setHashResult(null);
-    setBucketData(null);
+    setBucketData(created ? buildBucketFile({ keys, size: Number(size), capacity: Number(capacity), hashFunction: tab }) : null);
   }, [tab]);
 
   const createFile = () => {
     const M = Number(size);
-    if (!Number.isInteger(M) || M < 2 || M % 2 !== 0) { setCreateMessage({ type: 'error', text: 'El número de cubetas debe ser par y mayor o igual a 2.' }); return; }
+    if (!Number.isInteger(M) || M < 2) { setCreateMessage({ type: 'error', text: 'El número de posiciones debe ser un entero mayor o igual a 2.' }); return; }
+    if (!Number.isInteger(Number(capacity)) || Number(capacity) < 1) { setCreateMessage({ type: 'error', text: 'La capacidad por cubeta debe ser un entero positivo.' }); return; }
     setCreated(true);
     setKeys([]);
-    setHashResult(null);
-    setBucketData(null);
+    setBucketData(buildBucketFile({ keys: [], size: M, capacity: Number(capacity), hashFunction: activeFunction }));
     setCreateMessage({ type: 'success', text: 'Estructura creada y vacía: lista para el ingreso de claves.' });
   };
 
@@ -81,13 +85,51 @@ export default function FuncHashPage() {
     if (!validKey(key, digits)) return keyLengthError('insert', digits);
     if (keys.includes(key)) return { type: 'error', text: 'La estructura no admite claves repetidas.' };
     setKeys((current) => [...current, key]);
-    setHashResult(null); setBucketData(null);
-    return { type: 'success', text: `Clave ${key} añadida: revisa las claves a ingresar.` };
+    const built = buildBucketFile({ keys: [...keys, key], size: Number(size), capacity: Number(capacity), hashFunction: activeFunction });
+    setBucketData(built);
+    return { type: 'success', text: `Clave ${key} insertada en la cubeta ${built.directory.findIndex((bucket) => bucket.blocks.flat().includes(key)) + 1}.` };
+  };
+
+  const searchKey = (target) => {
+    if (!created) return { type: 'error', text: 'Crea la estructura antes de buscar.' };
+    if (!validKey(target, digits)) return keyLengthError('search', digits);
+    if (!keys.length) return { type: 'error', text: 'Ingresa claves antes de buscar.' };
+    const built = buildBucketFile({ keys, size: Number(size), capacity: Number(capacity), hashFunction: activeFunction });
+    const result = searchBucketFile(String(target), { directory: built.directory, size: Number(size), capacity: Number(capacity), hashFunction: activeFunction });
+    setBucketData({ ...built, steps: result.steps, directory: result.directory });
+    return { type: result.found ? 'success' : 'error', text: result.found ? `Clave ${target} encontrada en la cubeta ${result.bucket}, bloque ${result.block + 1}, acceso(s): ${result.accesses}.` : `Clave ${target} no encontrada; se consultó la cubeta ${result.bucket} con ${result.accesses} acceso(s).` };
+  };
+
+  const deleteKey = (target) => {
+    if (!created) return { type: 'error', text: 'Crea la estructura antes de eliminar.' };
+    if (!validKey(target, digits)) return keyLengthError('search', digits);
+    if (!keys.includes(String(target))) return { type: 'error', text: `La clave ${target} no está en el archivo.` };
+    const next = keys.filter((key) => key !== String(target));
+    setKeys(next);
+    const built = buildBucketFile({ keys: next, size: Number(size), capacity: Number(capacity), hashFunction: activeFunction });
+    setBucketData(built);
+    return { type: 'success', text: `Clave ${target} eliminada; el directorio fue reorganizado correctamente.` };
+  };
+
+  const saveFile = () => {
+    if (!created) return { type: 'error', text: 'Crea la estructura antes de guardar.' };
+    downloadStructure('hash-externo', { size: Number(size), digits: Number(digits), capacity: Number(capacity), hashFunction: activeFunction }, keys.map((key) => ({ key })));
+    return { type: 'success', text: 'Estructura hash guardada en formato JSON.' };
+  };
+
+  const loadFile = (payload) => {
+    if (!validSavedRecords(payload, 'hash-externo')) return { type: 'error', text: 'El archivo no corresponde a una estructura hash externa.' };
+    const p = payload.params ?? {}; const m = Number(p.size); const d = Number(p.digits); const c = Number(p.capacity);
+    const nextKeys = payload.records.map((record) => record.key);
+    if (!Number.isInteger(m) || m < 2 || ![1,2,3,4].includes(d) || !Number.isInteger(c) || c < 1 || !HASH_ORDER.includes(p.hashFunction) || new Set(nextKeys).size !== nextKeys.length || nextKeys.some((key) => !validKey(key, d))) return { type: 'error', text: 'El archivo contiene una estructura inconsistente.' };
+    setSize(String(m)); setDigits(String(d)); setCapacity(String(c)); setTab(p.hashFunction); setCreated(true); setKeys(nextKeys);
+    setBucketData(buildBucketFile({ keys: nextKeys, size: m, capacity: c, hashFunction: p.hashFunction }));
+    return { type: 'success', text: 'Estructura hash cargada correctamente.' };
   };
 
   const clearKeys = () => {
     setKeys([]);
-    setHashResult(null); setBucketData(null);
+    setBucketData(buildBucketFile({ keys: [], size: Number(size), capacity: Number(capacity), hashFunction: activeFunction }));
     return { type: 'success', text: 'Claves vacías: lista para ingresar nuevas claves.' };
   };
 
@@ -95,32 +137,13 @@ export default function FuncHashPage() {
     if (!created) return { type: 'error', text: 'Crea la estructura antes de generar claves.' };
     const target = Math.max(0, (Number(keyCount) || 0) - keys.length);
     if (target === 0) return { type: 'success', text: 'Ya tienes las claves a ingresar.' };
-    const generated = generateKeys(target, Number(digits));
-    if (!generated) return { type: 'error', text: `No es posible generar ${target} claves únicas de ${digits} dígitos.` };
-    const merged = [...keys, ...generated.filter((k) => !keys.includes(k))];
+    const generatedRecords = randomRecordsExcluding(target, Number(digits), keys);
+    if (!generatedRecords) return { type: 'error', text: `No es posible generar ${target} claves únicas adicionales de ${digits} dígitos.` };
+    const generated = generatedRecords.map((record) => record.key);
+    const merged = [...keys, ...generated];
     setKeys(merged);
-    setHashResult(null); setBucketData(null);
+    setBucketData(buildBucketFile({ keys: merged, size: Number(size), capacity: Number(capacity), hashFunction: activeFunction }));
     return { type: 'success', text: `${generated.length} claves generadas y añadidas: revisa las claves a ingresar.` };
-  };
-
-  const calculateHash = () => {
-    if (keys.length === 0) return { type: 'error', text: 'Ingresa claves antes de calcular las posiciones.' };
-    const M = Number(size);
-    const C = Number(capacity) || 2;
-    const table = computeHashTable(keys, M, activeFunction);
-    const steps = table.results.map((r) => ({ type: 'hash', key: r.key, position: r.position, text: r.text }));
-    steps.push({
-      type: 'done',
-      collisions: table.collisions.length,
-      description: `Cálculo finalizado: ${keys.length} clave(s) ubicada(s) en ${M} posición(es). Cada posición se resuelve con su cubeta; las colisiones se atienden con bloques de desbordamiento.`,
-    });
-    setHashResult({ table, steps });
-
-    // Cada posición se resuelve con su cubeta: la estructura de cubetas
-    // almacena los registros y atiende las colisiones con desbordamiento.
-    const built = buildBucketFile({ keys, size: M, capacity: C, hashFunction: activeFunction });
-    setBucketData(built);
-    return { type: 'success', text: `Posiciones y cubetas construidas: ${table.collisions.length} colisión(es) resuelta(s) con bloque(s) de desbordamiento.` };
   };
 
   const meta = [];
@@ -148,17 +171,17 @@ export default function FuncHashPage() {
           <section className="panel">
             <h2>Crear estructura</h2>
             <div className="form-grid">
-              <label>M (tamaño de la estructura — nº de posiciones, par)<input type="number" min="2" step="2" inputMode="numeric" value={size} onChange={(event) => setSize(digitsOnly(event.target.value))} /></label>
-              <label>Dígitos de las claves<select value={digits} onChange={(event) => { setDigits(event.target.value); setKeys([]); }}>{digitOptions.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+              <label>M (tamaño de la estructura — nº de posiciones)<input type="number" min="2" step="1" inputMode="numeric" value={size} disabled={created} onChange={(event) => setSize(digitsOnly(event.target.value))} /></label>
+              <label>Dígitos de las claves<select value={digits} disabled={created} onChange={(event) => { setDigits(event.target.value); setKeys([]); }}>{digitOptions.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
               <label>Nº de claves a generar<input type="number" min="1" step="1" inputMode="numeric" value={keyCount} onChange={(event) => setKeyCount(digitsOnly(event.target.value))} /></label>
-              <label>Capacidad por cubeta (C)<input type="number" min="1" step="1" inputMode="numeric" value={capacity} onChange={(event) => setCapacity(digitsOnly(event.target.value))} /></label>
+              <label>Capacidad por cubeta (C)<input type="number" min="1" step="1" inputMode="numeric" value={capacity} disabled={created} onChange={(event) => setCapacity(digitsOnly(event.target.value))} /></label>
             </div>
             {createMessage && <p className={`validation-message validation-message--${createMessage.type}`} role="status">{createMessage.text}</p>}
             <Button onClick={createFile}>Crear estructura</Button>
           </section>
 
           {created && (
-            <OperationsBlock fieldLabel="Clave" insertedCount={keys.length} total={Number(keyCount) || 0} onInsert={addKey} onGenerate={generateRandom} actionLabel="Calcular posiciones" onAction={calculateHash} onClear={clearKeys}>
+            <OperationsBlock unlimited fieldLabel="Clave" insertedCount={keys.length} total={Number(keyCount) || 0} maxKeyLength={4} manualMaxLength={4} onInsert={addKey} onGenerate={generateRandom} onSearch={searchKey} onDelete={deleteKey} onClear={clearKeys} onSave={saveFile} onLoad={loadFile}>
               {keys.length > 0 && (
                 <div className="keys-panel keys-panel--embed">
                   <p>{keys.join(' → ')}</p>
@@ -170,11 +193,11 @@ export default function FuncHashPage() {
         </div>
 
         <div className="lab-layout__visual">
-          {hashResult ? (
+          {bucketData ? (
             <>
               <section className="panel">
                 <h2>Visualización de la tabla hash (transformación de claves)</h2>
-                <HashTableViz size={Number(size)} byPosition={placedPositions ?? hashResult.table.byPosition} activePosition={gridActivePosition} />
+                <HashTableViz size={Number(size)} byPosition={placedPositions ?? finalPositions} activePosition={gridActivePosition} />
               </section>
               <section className="panel">
                 <h2>Visualización de la estructura de cubetas</h2>

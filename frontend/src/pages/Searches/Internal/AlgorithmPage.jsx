@@ -4,13 +4,29 @@ import MemoryStructure from '../../../components/memory/MemoryStructure';
 import { CreateStructurePanel, OperationsBlock, ResultPanel, VisualizationPanel } from '../../../components/search/SearchPanels';
 import { binaryDelete, binarySearch, isSortedAscending, sequentialDelete, sequentialSearch } from '../../../utils/searchAlgorithms';
 
-const generateKeys = (count, digits) => {
+const generateKeys = (count, digits, existingValues = []) => {
   const maximum = 10 ** digits;
-  if (count > maximum) return null;
+  const existing = new Set(existingValues.filter((value) => value !== null));
+  if (count > maximum - existing.size) return null;
   const generated = new Set();
-  while (generated.size < count) generated.add(String(Math.floor(Math.random() * maximum)).padStart(digits, '0'));
+  while (generated.size < count) {
+    const candidate = String(Math.floor(Math.random() * maximum)).padStart(digits, '0');
+    if (!existing.has(candidate)) generated.add(candidate);
+  }
   return [...generated];
 };
+
+const validStoredKey = (value, digits) => typeof value === 'string' && new RegExp(`^\\d{${digits}}$`).test(value);
+
+function downloadStructure(payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${payload.algorithm}-interna.json`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 export default function AlgorithmPage({ type }) {
   const binary = type === 'binary';
@@ -42,7 +58,7 @@ export default function AlgorithmPage({ type }) {
     timers.current.forEach((timer) => clearTimeout(timer));
     timers.current = [];
     const count = Number(size);
-    if (!Number.isInteger(count) || count <= 0) { setCreateMessage({ type: 'error', text: 'Indica un tamaño válido para la estructura.' }); return; }
+    if (!Number.isInteger(count) || count <= 0 || count > 100) { setCreateMessage({ type: 'error', text: 'El tamaño debe ser un entero entre 1 y 100.' }); return; }
     setValues(Array(count).fill(null));
     setCreated(true);
     setLastInserted(null);
@@ -50,6 +66,32 @@ export default function AlgorithmPage({ type }) {
     setStepIndex(0);
     setBusy(false);
     setCreateMessage({ type: 'success', text: 'Estructura creada y vacía: lista para el ingreso de datos.' });
+  };
+
+  const saveStructure = () => {
+    if (!values) return { type: 'error', text: 'Crea la estructura antes de guardar.' };
+    downloadStructure({ type: 'busqueda-interna', algorithm: binary ? 'binary' : 'sequential', size: values.length, keySize: Number(keySize), values });
+    return { type: 'success', text: 'Estructura y configuración guardadas en formato JSON.' };
+  };
+
+  const loadStructure = (payload) => {
+    const expected = binary ? 'binary' : 'sequential';
+    const occupied = Array.isArray(payload?.values) ? payload.values.filter((value) => value !== null) : [];
+    if (payload?.type !== 'busqueda-interna' || payload.algorithm !== expected || !Number.isInteger(payload.size) || payload.size < 1 || payload.size > 100 || ![1, 2, 3, 4].includes(payload.keySize) || !Array.isArray(payload.values) || payload.values.length !== payload.size || payload.values.some((value) => value !== null && !validStoredKey(value, payload.keySize)) || new Set(occupied).size !== occupied.length || (binary && (!isSortedAscending(occupied) || payload.values.slice(0, occupied.length).some((value) => value === null)))) {
+      return { type: 'error', text: 'El archivo no contiene una estructura válida para esta búsqueda.' };
+    }
+    timers.current.forEach((timer) => clearTimeout(timer));
+    timers.current = [];
+    setSize(String(payload.size));
+    setKeySize(String(payload.keySize));
+    setValues(payload.values);
+    setCreated(true);
+    setLastInserted(null);
+    setResult(null);
+    setStepIndex(0);
+    setBusy(false);
+    setCreateMessage({ type: 'success', text: 'Estructura y configuración recuperadas correctamente.' });
+    return { type: 'success', text: 'Estructura y configuración recuperadas correctamente.' };
   };
 
   const fillAt = (index, value) => {
@@ -64,10 +106,19 @@ export default function AlgorithmPage({ type }) {
     const position = values.findIndex((item) => item === null);
     if (position === -1) return { type: 'error', text: 'La estructura está completa.' };
     if (values.some((item) => item === value)) return { type: 'error', text: 'La estructura no admite datos repetidos.' };
-    fillAt(position, value);
+    let insertedIndex = position;
+    if (binary) {
+      const ordered = [...values.filter((item) => item !== null), value]
+        .sort((left, right) => Number(left) - Number(right));
+      setValues([...ordered, ...Array(values.length - ordered.length).fill(null)]);
+      insertedIndex = ordered.indexOf(value);
+      setLastInserted(insertedIndex);
+    } else {
+      fillAt(position, value);
+    }
     setResult(null);
     setStepIndex(0);
-    return { type: 'success', text: `Dato ${value} insertado en la celda ${position}.` };
+    return { type: 'success', text: `Dato ${value} insertado en la celda ${insertedIndex + 1}.` };
   };
 
   const generateAutomatic = async () => {
@@ -75,10 +126,27 @@ export default function AlgorithmPage({ type }) {
     const nullPositions = values.map((item, index) => (item === null ? index : -1)).filter((index) => index >= 0);
     const count = nullPositions.length;
     if (count === 0) return { type: 'error', text: 'La estructura está completa.' };
-    const generated = generateKeys(count, Number(keySize));
+    const generated = generateKeys(count, Number(keySize), values);
     if (!generated) return { type: 'error', text: `No es posible generar ${count} claves únicas de ${keySize} dígito${keySize === '1' ? '' : 's'}.` };
     if (binary) generated.sort((left, right) => Number(left) - Number(right));
     const next = [...values];
+    if (binary) {
+      const ordered = [...values.filter((item) => item !== null), ...generated]
+        .sort((left, right) => Number(left) - Number(right));
+      setBusy(true);
+      ordered.forEach((value, index) => {
+        timers.current.push(setTimeout(() => {
+          if (!mounted.current) return;
+          next[index] = value;
+          setValues([...next]);
+          setLastInserted(index);
+          if (index === ordered.length - 1) setBusy(false);
+        }, 480 * (index + 1)));
+      });
+      setResult(null);
+      setStepIndex(0);
+      return { type: 'success', text: 'Generación automática en curso…' };
+    }
     setBusy(true);
     generated.forEach((value, index) => {
       timers.current.push(setTimeout(() => {
@@ -178,7 +246,7 @@ export default function AlgorithmPage({ type }) {
         <div className="lab-layout__controls">
           <CreateStructurePanel size={size} onSizeChange={setSize} keySize={keySize} onKeySizeChange={setKeySize} onCreate={createStructure} message={createMessage} />
           {created && (
-            <OperationsBlock busy={busy} insertedCount={filledCount} total={Number(size) || 0} onInsert={insertManual} onGenerate={generateAutomatic} disabled={busy} onSearch={runSearch} onDelete={runDelete} onClear={runClear} />
+            <OperationsBlock busy={busy} insertedCount={filledCount} total={Number(size) || 0} onInsert={insertManual} onGenerate={generateAutomatic} disabled={busy} onSearch={runSearch} onDelete={runDelete} onClear={runClear} onSave={saveStructure} onLoad={loadStructure} />
           )}
           {result && <ResultPanel result={result} binary={binary} />}
         </div>

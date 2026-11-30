@@ -5,7 +5,6 @@ const algorithms = [
   ['⇆', 'Búsqueda binaria', '/busquedas/interna/binaria'],
   ['▦', 'Transformación por claves', '/busquedas/interna/hash'],
   ['⌗', 'Búsqueda por residuos', '/busquedas/interna/residuos'],
-  ['⊞', 'Árboles de Huffman', '/busquedas/interna/huffman'],
 ];
 
 export default function InternalPage({ navigate }) {

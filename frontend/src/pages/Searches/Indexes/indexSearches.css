@@ -1,0 +1,39 @@
+.index-search__layout { display: grid; grid-template-columns: minmax(320px, .85fr) minmax(0, 1.4fr); gap: 18px; align-items: start; }
+.index-search__controls, .index-search__visual { display: grid; gap: 16px; min-width: 0; }
+.index-search__actions, .index-search__operation { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.index-search__operation label { flex: 1 1 180px; display: grid; gap: 6px; color: #536579; font-size: .84rem; }
+.index-search__operation input, .index-search .form-grid input, .index-search__controls input, .index-search__controls select { min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #29465e; font: inherit; }
+.index-search__table-wrap { max-width: 100%; overflow-x: auto; }
+.index-search__table { width: 100%; border-collapse: collapse; font-size: .77rem; }
+.index-search__table th, .index-search__table td { padding: 8px 9px; border: 1px solid #dce5eb; text-align: left; vertical-align: top; }
+.index-search__table th { background: #f0f8f8; color: #40606d; font-weight: 750; }
+.index-search__table td { color: #526276; }
+.index-search__table td:last-child { color: #17646b; white-space: nowrap; }
+.index-search__step { min-height: 110px; padding: 13px; border: 1px solid #d7e9e8; border-radius: 7px; background: #fafdfd; color: #344d61; }
+.index-search__step > span, .index-search__step > small { display: block; color: #17646b; font-size: .76rem; font-weight: 750; }
+.index-search__step p { margin: 10px 0; line-height: 1.55; font-size: .86rem; }
+.index-structure { max-width: 100%; overflow-x: auto; padding: 4px 0 10px; }
+.index-structure__diagram { display: flex; align-items: stretch; width: max-content; min-width: 100%; gap: 10px; }
+.index-structure__group { display: flex; align-items: center; gap: 10px; }
+.index-structure__column { width: 220px; flex: 0 0 220px; }
+.index-structure__column h3 { margin: 0; color: #274765; font-size: .91rem; }
+.index-structure__count { margin: 4px 0 10px; color: #77879a; font-size: .7rem; }
+.index-structure__stack { display: grid; align-content: start; gap: 8px; }
+.index-structure__slot { display: grid; gap: 6px; }
+.index-structure__gap { text-align: center; color: #9aa6b5; font-size: 1.05rem; line-height: .9; }
+.index-structure__block { overflow: hidden; border: 1.5px solid #274765; border-radius: 7px; background: #fff; transition: border-color .2s ease, box-shadow .2s ease; }
+.index-structure__block--active { border-color: #c8a53c; box-shadow: 0 0 0 3px rgba(200,165,60,.2); }
+.index-structure__block > header { display: flex; justify-content: space-between; gap: 8px; padding: 7px 9px; background: #f0f8f8; border-bottom: 1px solid #dce5eb; color: #40606d; font-size: .72rem; }
+.index-structure__block > header span { color: #7a889a; font-size: .64rem; }
+.index-structure__rows { display: grid; gap: 4px; padding: 7px; }
+.index-structure__entry { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 26px; padding: 4px 6px; border: 1px solid #d7dee8; border-radius: 5px; background: #f8fbfc; color: #294c54; font-size: .68rem; }
+.index-structure__entry--active { border-color: #c8a53c; background: #fff8d9; color: #5c4306; }
+.index-structure__entry--found { border-color: #3d8a63; background: #dff3e8; color: #2b6a4d; }
+.index-structure__key { flex: 0 0 auto; font-weight: 800; }
+.index-structure__pointer { overflow-wrap: anywhere; text-align: right; color: #738397; font-size: .62rem; }
+.index-structure__ellipsis { text-align: center; color: #98a6b5; font-size: .9rem; line-height: 1.1; }
+.index-structure__block > footer { padding: 5px 8px; border-top: 1px solid #eef2f6; background: #fbfcfd; color: #8b99aa; font-size: .61rem; text-align: center; }
+.index-structure__connector { width: 48px; flex: 0 0 48px; display: grid; justify-items: center; color: #5a8792; }
+.index-structure__connector span { font-size: 1.3rem; font-weight: 800; }
+.index-structure__connector small { color: #8392a4; font-size: .58rem; }
+@media (max-width: 920px) { .index-search__layout { grid-template-columns: 1fr; } }

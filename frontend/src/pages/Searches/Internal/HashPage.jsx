@@ -4,13 +4,27 @@ import MemoryStructure from '../../../components/memory/MemoryStructure';
 import { CreateStructurePanel, OperationsBlock, VisualizationPanel } from '../../../components/search/SearchPanels';
 import { deleteHash, searchHash, transformHash } from '../../../services/hashApi';
 
-const generateKeys = (count, digits) => {
+const generateKeys = (count, digits, existingKeys = []) => {
   const maximum = 10 ** digits;
-  if (count > maximum) return null;
+  const existing = new Set(existingKeys);
+  if (count > maximum - existing.size) return null;
   const generated = new Set();
-  while (generated.size < count) generated.add(String(Math.floor(Math.random() * maximum)).padStart(digits, '0'));
+  while (generated.size < count) {
+    const candidate = String(Math.floor(Math.random() * maximum)).padStart(digits, '0');
+    if (!existing.has(candidate)) generated.add(candidate);
+  }
   return [...generated];
 };
+
+function downloadHash(payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'busqueda-hash-interna.json';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 export default function HashPage() {
   const [size, setSize] = useState('10');
@@ -122,7 +136,7 @@ export default function HashPage() {
     if (!created) return { type: 'error', text: 'Crea la tabla antes de generar claves.' };
     const remaining = Number(size) - insertedKeys.length;
     if (remaining <= 0) return { type: 'error', text: 'La tabla está completa.' };
-    const generated = generateKeys(remaining, Number(keySize));
+    const generated = generateKeys(remaining, Number(keySize), insertedKeys);
     if (!generated) return { type: 'error', text: `No es posible generar ${remaining} claves únicas de ${keySize} dígito${keySize === '1' ? '' : 's'}.` };
     // Las claves generadas quedan a la vista antes de insertar (fuente única de verdad).
     setPendingKeys(generated);
@@ -175,12 +189,14 @@ export default function HashPage() {
     try {
       const active = configuration ?? currentConfiguration();
       const deleteResult = await deleteHash({ keys: insertedKeys, size: active.size, hashFunction: active.hashFunction, collisionMethod: active.collisionMethod, target });
-      const remainingKeys = insertedKeys.filter((key) => key !== target);
-      setInsertedKeys(remainingKeys);
+      const deleted = deleteResult.steps?.some((step) => step.action === 'deleted') ?? false;
+      const remainingKeys = deleted ? insertedKeys.filter((key) => key !== target) : insertedKeys;
+      if (deleted) setInsertedKeys(remainingKeys);
       setResult(deleteResult);
       setConfiguration(active);
       setStepIndex(0);
       playSteps(0, deleteResult.steps.length, async () => {
+        if (!deleted) return;
         if (remainingKeys.length > 0) {
           try {
             const rebuilt = await buildTable(remainingKeys, active);
@@ -191,7 +207,9 @@ export default function HashPage() {
           setResult(null);
         }
       });
-      return { type: 'success', text: `Clave ${target} eliminada: la tabla se reorganiza automáticamente.` };
+      return deleted
+        ? { type: 'success', text: `Clave ${target} eliminada: la tabla se reorganiza automáticamente.` }
+        : { type: 'error', text: `Clave ${target} no se encuentra en la tabla; no se modificó la estructura.` };
     } catch (error) {
       return { type: 'error', text: error instanceof TypeError ? 'No fue posible conectar con el backend.' : error.message };
     } finally {
@@ -209,6 +227,37 @@ export default function HashPage() {
     setStepIndex(0);
     setCreateMessage({ type: 'success', text: 'Todo reiniciado: configura y crea una nueva estructura cuando quieras.' });
     return { type: 'success', text: 'Limpieza completa: se borraron todas las claves, la estructura y los resultados.' };
+  };
+
+  const saveStructure = () => {
+    if (!created) return { type: 'error', text: 'Crea la tabla antes de guardar.' };
+    downloadHash({ type: 'hash-interno', params: configuration ?? currentConfiguration(), keys: insertedKeys });
+    return { type: 'success', text: 'Claves, configuración y método de colisión guardados en formato JSON.' };
+  };
+
+  const loadStructure = async (payload) => {
+    const params = payload?.params;
+    const keys = payload?.keys;
+    if (payload?.type !== 'hash-interno' || !params || !Number.isInteger(params.size) || params.size < 1 || ![1, 2, 3, 4].includes(Number(params.keySize)) || !['modulo', 'square', 'truncation', 'folding'].includes(params.hashFunction) || !['linear', 'quadratic', 'double', 'nested', 'linked'].includes(params.collisionMethod) || !Array.isArray(keys) || keys.length > params.size || keys.some((key) => typeof key !== 'string' || !new RegExp(`^\\d{${params.keySize}}$`).test(key)) || new Set(keys).size !== keys.length) {
+      return { type: 'error', text: 'El archivo no contiene una tabla hash interna válida.' };
+    }
+    clearTimers();
+    setSize(String(params.size)); setKeySize(String(params.keySize)); setHashFunction(params.hashFunction); setCollisionMethod(params.collisionMethod);
+    setCreated(true); setPendingKeys(null); setResult(null); setStepIndex(0);
+    const active = { ...params };
+    if (keys.length === 0) {
+      setInsertedKeys([]); setConfiguration(active); setBusy(false);
+      return { type: 'success', text: 'Tabla hash vacía y configuración recuperadas correctamente.' };
+    }
+    setBusy(true);
+    try {
+      const response = await buildTable(keys, active);
+      setInsertedKeys(keys); setConfiguration(active); setResult(response); setStepIndex(response.steps.length - 1);
+      return { type: 'success', text: 'Tabla hash reconstruida con su configuración y claves originales.' };
+    } catch (error) {
+      setCreated(false); setInsertedKeys([]); setConfiguration(null);
+      return { type: 'error', text: error instanceof TypeError ? 'No fue posible conectar con el backend.' : error.message };
+    } finally { setBusy(false); }
   };
 
   const onHashChange = (next) => {
@@ -260,7 +309,7 @@ export default function HashPage() {
         <div className="lab-layout__controls">
           <CreateStructurePanel hash size={size} onSizeChange={setSize} keySize={keySize} onKeySizeChange={setKeySize} hashFunction={hashFunction} onHashFunctionChange={onHashChange} collisionMethod={collisionMethod} onCollisionMethodChange={onCollisionChange} onCreate={createTable} busy={busy} message={createMessage} />
           {created && (
-            <OperationsBlock fieldLabel="Clave" busy={busy || playing} insertedCount={insertedKeys.length} total={Number(size) || 0} onInsert={insertKey} onGenerate={generateAutomatic} disabled={busy || playing} onSearch={runSearch} onDelete={runDelete} onClear={runClear}>
+            <OperationsBlock fieldLabel="Clave" busy={busy || playing} insertedCount={insertedKeys.length} total={Number(size) || 0} onInsert={insertKey} onGenerate={generateAutomatic} disabled={busy || playing} onSearch={runSearch} onDelete={runDelete} onClear={runClear} onSave={saveStructure} onLoad={loadStructure}>
               {pendingKeys && (
                 <div className="keys-panel keys-panel--embed">
                   <p>{pendingKeys.join(' → ')}</p>

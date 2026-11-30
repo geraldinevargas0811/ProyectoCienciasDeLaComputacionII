@@ -2,12 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, PageHeader } from '../../../components/common/UI';
 import { OperationsBlock } from '../../../components/search/SearchPanels';
 import { buildSimulation, keyInfo, parseKeys, searchTree } from '../../../utils/residueTrees';
+import HuffmanPage from './HuffmanPage';
 
 // Configuración del encaje automático del árbol: círculos separados por niveles,
 // sin solapamientos y con los padres centrados sobre sus hijos.
 const NODE_R = 20;
 const Y_SPACING = 96;
 const PAD = 30;
+
+function downloadResidues(payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'busqueda-por-residuos.json';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 function layoutTree(tree) {
   const pos = {};      // id -> x (coordenada horizontal)
@@ -258,8 +269,24 @@ export default function ResiduesPage() {
     setSearchResult(result); setSearchStep(0);
     return { type: result.found ? 'success' : 'error', text: result.found ? `${info.key} fue encontrada.` : `${info.key} no existe en el árbol.` };
   };
-  const runDelete = () => ({ type: 'error', text: 'La eliminación en los árboles no está implementada aún: revisa el reporte final.' });
   const runClear = () => { clearTimers(); setCreated(false); setKeys([]); setSimulation(null); setFrameIndex(0); setSearchResult(null); setNotice(null); return { type: 'success', text: 'Estructura vacía: lista para comenzar nuevamente.' }; };
+  const saveStructure = () => {
+    if (!created) return { type: 'error', text: 'Crea la estructura antes de guardar.' };
+    downloadResidues({ type: 'busqueda-residuos', structure: type, m: Number(m), keys, built: Boolean(simulation) });
+    return { type: 'success', text: 'Claves, tipo de árbol y parámetros guardados en formato JSON.' };
+  };
+  const loadStructure = (payload) => {
+    const validTypes = ['digital', 'residue', 'multiple'];
+    const nextKeys = payload?.keys;
+    const nextM = Number(payload?.m);
+    if (payload?.type !== 'busqueda-residuos' || !validTypes.includes(payload.structure) || !Array.isArray(nextKeys) || nextKeys.some((key) => typeof key !== 'string' || !/^[A-Z]$/.test(key)) || new Set(nextKeys).size !== nextKeys.length || (payload.structure === 'multiple' && (!Number.isInteger(nextM) || nextM < 1 || nextM > maxM))) return { type: 'error', text: 'El archivo no contiene una estructura de residuos válida.' };
+    clearTimers();
+    const nextSimulation = payload.built && nextKeys.length ? buildSimulation(nextKeys, payload.structure, payload.structure === 'multiple' ? nextM : 1) : null;
+    const lastFrame = nextSimulation ? Math.max(0, buildFrames(nextSimulation).length - 1) : 0;
+    setType(payload.structure); setM(String(nextM || 2)); setKeys(nextKeys); setCreated(true); setSimulation(nextSimulation); setFrameIndex(lastFrame); setSearchResult(null); setSearchStep(0);
+    setNotice({ type: 'success', text: nextSimulation ? 'Árbol reconstruido correctamente desde las claves guardadas.' : 'Claves y configuración recuperadas; construye el árbol para continuar.' });
+    return { type: 'success', text: nextSimulation ? 'Árbol reconstruido correctamente desde las claves guardadas.' : 'Claves y configuración recuperadas; construye el árbol para continuar.' };
+  };
   const activeSearch = searchResult?.steps[searchStep];
 
   const treeActive = (searchResult && activeSearch) ? activeSearch.path : (currentFrame?.active ?? []);
@@ -267,6 +294,8 @@ export default function ResiduesPage() {
 
   const currentKeyIndex = currentFrame?.stepIndex ?? -1;
   const searchEnabled = Boolean(simulation);
+
+  if (type === 'huffman') return <HuffmanPage onBack={() => setType('digital')} />;
 
   return (
     <>
@@ -276,7 +305,7 @@ export default function ResiduesPage() {
           <section className="panel">
             <h2>Crear estructura</h2>
             <div className="form-grid">
-              <label>Tipo de árbol<select value={type} onChange={(event) => { setType(event.target.value); setSimulation(null); setFrameIndex(0); setSearchResult(null); }}><option value="digital">Árboles de búsqueda digital</option><option value="residue">Árboles de búsqueda por residuos</option><option value="multiple">Árboles de búsqueda por residuos múltiples</option></select></label>
+              <label>Tipo de árbol<select value={type} onChange={(event) => { setType(event.target.value); setSimulation(null); setFrameIndex(0); setSearchResult(null); }}><option value="digital">Árboles de búsqueda digital</option><option value="residue">Árboles de búsqueda por residuos</option><option value="multiple">Árboles de búsqueda por residuos múltiples</option><option value="huffman">Árboles de Huffman</option></select></label>
               {multiple && <label>m (bits por nivel)<input type="number" min="1" max={maxM} value={m} onChange={(event) => setM(event.target.value.replace(/\D/g, ''))} /></label>}
             </div>
             {multiple && <p className="notice">M = 2<sup>m</sup> ramas: con m = {m || '?'} → {Number(m) >= 1 ? 2 ** Number(m) : '—'} enlaces posibles.</p>}
@@ -301,8 +330,9 @@ export default function ResiduesPage() {
               onAction={build}
               actionDisabled={playing}
               onSearch={runSearch}
-              onDelete={runDelete}
               onClear={runClear}
+              onSave={saveStructure}
+              onLoad={loadStructure}
               clearLocked={false}
             >
               {keys.length > 0 && (

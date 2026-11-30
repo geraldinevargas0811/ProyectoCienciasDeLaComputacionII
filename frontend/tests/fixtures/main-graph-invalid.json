@@ -1,0 +1,8 @@
+{
+  "tipo": "grafo_principal",
+  "grafo": {
+    "vertices": ["U", "U"],
+    "aristas": [],
+    "dirigido": false
+  }
+}

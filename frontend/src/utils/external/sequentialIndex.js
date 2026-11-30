@@ -11,7 +11,7 @@
 // entrada indica el bloque candidato). Luego se hace una búsqueda SECUENCIAL
 // normal únicamente dentro de ese bloque. No se usa búsqueda binaria.
 
-import { splitBlocks } from './fileBlocks';
+import { splitBlocks } from './fileBlocks.js';
 
 /** Construye la estructura de índices: una entrada por bloque. */
 export function buildSparseIndex(records, blockSize) {

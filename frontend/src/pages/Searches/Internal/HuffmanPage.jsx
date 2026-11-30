@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Button, PageHeader } from '../../../components/common/UI';
-import { buildHuffman, searchCharacter, encodeText } from '../../../utils/huffman';
+import { buildHuffman, searchCharacter, encodeText, decodeText } from '../../../utils/huffman';
 
 // ============================================================================
 // Configuración del dibujo del árbol: raíz arriba, hijos debajo, hojas abajo,
@@ -150,7 +150,7 @@ function HuffmanTree({ tree, depth, activePath = [] }) {
   );
 }
 
-export default function HuffmanPage() {
+export default function HuffmanPage({ onBack }) {
   const [input, setInput] = useState('');
   const [casePolicy, setCasePolicy] = useState('preserve');
   const [spaceSymbol, setSpaceSymbol] = useState('_');
@@ -162,6 +162,7 @@ export default function HuffmanPage() {
   const [charStep, setCharStep] = useState(0);
   const [textSearch, setTextSearch] = useState('');
   const [textResult, setTextResult] = useState(null);
+  const fileInput = useRef(null);
 
   const normalized = useMemo(() => {
     const text = casePolicy === 'uppercase' ? input.toUpperCase() : casePolicy === 'lowercase' ? input.toLowerCase() : input;
@@ -210,12 +211,54 @@ export default function HuffmanPage() {
   };
 
   const resetAll = () => {
+    setInput('');
     setResult(null);
     setFrameIndex(0);
+    setCharSearch('');
     setCharResult(null);
     setCharStep(0);
+    setTextSearch('');
     setTextResult(null);
     setNotice({ type: 'success', text: 'Árbol reiniciado: lista para una nueva construcción.' });
+  };
+
+  const saveWork = () => {
+    if (!result) return { type: 'error', text: 'Procesa un texto antes de guardar.' };
+    const payload = { type: 'huffman', input, casePolicy, spaceSymbol, charSearch, textSearch, frameIndex };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = 'arbol-huffman.json'; anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    return { type: 'success', text: 'Texto, configuración y consultas guardados en formato JSON.' };
+  };
+
+  const loadWork = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const saved = JSON.parse(await file.text());
+      if (saved?.type !== 'huffman' || typeof saved.input !== 'string' || !['preserve', 'uppercase', 'lowercase'].includes(saved.casePolicy) || !SPACE_SYMBOLS.includes(saved.spaceSymbol)) throw new Error('El archivo no corresponde a un trabajo de Huffman válido.');
+      const nextInput = saved.input;
+      const nextNormalized = saved.casePolicy === 'uppercase' ? nextInput.toUpperCase() : saved.casePolicy === 'lowercase' ? nextInput.toLowerCase() : nextInput;
+      const text = nextNormalized.replace(/ /g, saved.spaceSymbol);
+      if (!text.trim()) throw new Error('El archivo no contiene un texto para construir el árbol.');
+      const built = buildHuffman([...text]);
+      const nextFrames = built.sumSteps.length + 9;
+      const nextFrameIndex = Number.isInteger(saved.frameIndex) ? Math.max(0, Math.min(saved.frameIndex, nextFrames - 1)) : 0;
+      const nextCharSearch = typeof saved.charSearch === 'string' ? saved.charSearch : '';
+      const nextTextSearch = typeof saved.textSearch === 'string' ? saved.textSearch : '';
+      const nextCharResult = nextCharSearch ? searchCharacter(built.tree, nextCharSearch[0]) : null;
+      const normalizedSearch = saved.casePolicy === 'uppercase' ? nextTextSearch.toUpperCase() : saved.casePolicy === 'lowercase' ? nextTextSearch.toLowerCase() : nextTextSearch;
+      const nextTextResult = nextTextSearch ? encodeText(built.tree, normalizedSearch.replace(/ /g, saved.spaceSymbol)) : null;
+      setInput(nextInput); setCasePolicy(saved.casePolicy); setSpaceSymbol(saved.spaceSymbol); setResult(built); setFrameIndex(nextFrameIndex);
+      setCharSearch(nextCharSearch); setTextSearch(nextTextSearch);
+      setCharResult(nextCharResult); setCharStep(0); setTextResult(nextTextResult);
+      setNotice({ type: 'success', text: 'Árbol de Huffman reconstruido; puedes continuar con las consultas.' });
+    } catch (error) {
+      setNotice({ type: 'error', text: error.message || 'No se pudo leer el archivo de Huffman.' });
+    }
+    event.target.value = '';
   };
 
   const runCharSearch = () => {
@@ -235,7 +278,8 @@ export default function HuffmanPage() {
     const searchable = target.replace(/ /g, spaceSymbol);
     const res = encodeText(result.tree, searchable);
     setTextResult(res);
-    setNotice({ type: res.missing.length === 0 ? 'success' : 'error', text: res.missing.length === 0 ? 'Texto codificado correctamente.' : `Caracteres no encontrados: ${[...new Set(res.missing)].join(', ')}` });
+    const decoded = res.missing.length === 0 ? decodeText(result.tree, res.full) : null;
+    setNotice({ type: res.missing.length === 0 && decoded?.valid ? 'success' : 'error', text: res.missing.length === 0 ? (decoded?.valid ? 'Texto codificado y decodificado correctamente.' : decoded?.error) : `Caracteres no encontrados: ${[...new Set(res.missing)].join(', ')}` });
   };
 
   const currentFrame = frames[frameIndex];
@@ -252,6 +296,7 @@ export default function HuffmanPage() {
   return (
     <>
       <PageHeader title="Árboles de Huffman" description="Construye, codifica y busca con el árbol de Huffman paso a paso." />
+      {onBack && <Button variant="secondary" onClick={onBack}>Volver a Búsquedas por residuos</Button>}
       <div className="huffman-layout">
         <div className="lab-layout__controls">
           <section className="panel">
@@ -279,6 +324,9 @@ export default function HuffmanPage() {
             )}
             <div className="step-controls" style={{ justifyContent: 'flex-start' }}>
               <Button onClick={process}>Procesar texto</Button>
+              {result && <Button variant="secondary" onClick={saveWork}>Guardar</Button>}
+              <Button variant="secondary" onClick={() => fileInput.current?.click()}>Cargar</Button>
+              <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={loadWork} />
             </div>
             {result && (
               <>
@@ -370,6 +418,7 @@ export default function HuffmanPage() {
                 <span key={i}><b>{e.character === ' ' ? '_' : e.character}</b>→<code>{e.code}</code></span>
               ))}</div>
               <p className="huffman-encoded-full"><code>{result.encoded}</code></p>
+              <p className="huffman-data-line"><strong>Decodificación:</strong> {result.decoded?.valid ? result.decoded.text : result.decoded?.error}</p>
             </section>
           )}
 
@@ -432,6 +481,7 @@ export default function HuffmanPage() {
               ))}</div>
               <p className="huffman-encoded-full"><code>{textResult.full}</code></p>
               <p className="huffman-data-line"><strong>Cantidad de bits:</strong> {textResult.bits}</p>
+              {textResult.missing.length === 0 && <p className="huffman-data-line"><strong>Decodificación:</strong> {decodeText(result.tree, textResult.full).text}</p>}
               {textResult.missing.length > 0 && <p className="validation-message validation-message--error">Caracteres no encontrados en el alfabeto: {[...new Set(textResult.missing)].join(', ')}</p>}
             </section>
           )}

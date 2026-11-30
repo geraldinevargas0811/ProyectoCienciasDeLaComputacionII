@@ -4,7 +4,7 @@
 // BLOQUE donde vive ese registro (1 acceso). Tras cada comparación el intervalo
 // de búsqueda se reduce a la mitad.
 
-import { blockOf } from './fileBlocks';
+import { blockOf } from './fileBlocks.js';
 
 /**
  * Ejecuta búsqueda binaria sobre registros ordenados.

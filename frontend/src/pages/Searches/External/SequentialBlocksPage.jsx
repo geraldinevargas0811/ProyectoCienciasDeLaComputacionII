@@ -5,9 +5,10 @@ import BlocksGrid from '../../../components/external/BlocksGrid';
 import ExplanationPanel from '../../../components/external/ExplanationPanel';
 import ExternalResult from '../../../components/external/ExternalResult';
 import { useStepPlayer } from '../../../components/external/useStepPlayer';
-import { randomRecords, validKey, keyLengthError } from '../../../utils/external/dataGenerators';
+import { randomRecordsExcluding, validKey, keyLengthError } from '../../../utils/external/dataGenerators';
 import { sqrtBlockSize } from '../../../utils/external/fileBlocks';
 import { sequentialBlockSearch } from '../../../utils/external/sequentialBlock';
+import { downloadStructure, validSavedRecords } from '../../../utils/external/persistence';
 
 const digitsOnly = (value) => String(value ?? '').replace(/\D/g, '');
 const keySizeOptions = [
@@ -27,7 +28,7 @@ export default function SequentialBlocksPage() {
   const [timeMs, setTimeMs] = useState(null);
   const [lastTarget, setLastTarget] = useState(null);
 
-  const blockSize = records && records.length ? sqrtBlockSize(records.length) : sqrtBlockSize(Number(count) || 1);
+  const blockSize = sqrtBlockSize(Number(count) || 1);
   const totalSteps = result?.steps?.length ?? 0;
   const player = useStepPlayer(totalSteps);
   const step = result?.steps?.[player.stepIndex];
@@ -46,9 +47,9 @@ export default function SequentialBlocksPage() {
     if (!records) return { type: 'error', text: 'Crea la estructura antes de generar registros.' };
     const n = (Number(count) || 0) - records.length;
     if (n <= 0) return { type: 'error', text: 'La estructura está completa.' };
-    const generated = randomRecords(n, Number(digits));
+    const generated = randomRecordsExcluding(n, Number(digits), records.map((record) => record.key));
     if (!generated) return { type: 'error', text: `No es posible generar ${n} claves únicas de ${digits} dígitos.` };
-    setRecords(generated);
+    setRecords([...records, ...generated]);
     setResult(null);
     return { type: 'success', text: `${n} registros aleatorios generados con claves únicas.` };
   };
@@ -82,6 +83,32 @@ export default function SequentialBlocksPage() {
     return { type: 'success', text: 'Estructura vacía: lista para ingresar nuevos datos.' };
   };
 
+  const deleteRecord = (target) => {
+    if (!records) return { type: 'error', text: 'Crea la estructura antes de eliminar.' };
+    if (!validKey(target, digits)) return keyLengthError('search', digits);
+    const index = records.findIndex((record) => record.key === String(target));
+    if (index < 0) return { type: 'error', text: `La clave ${target} no está en la estructura.` };
+    setRecords(records.filter((_, position) => position !== index));
+    setResult(null);
+    return { type: 'success', text: `Clave ${target} eliminada de la posición ${index + 1}.` };
+  };
+
+  const saveFile = () => {
+    if (!loaded) return { type: 'error', text: 'Crea la estructura antes de guardar.' };
+    downloadStructure('busqueda-secuencial-bloques', { count: Number(count), digits: Number(digits) }, records);
+    return { type: 'success', text: 'Estructura guardada en formato JSON.' };
+  };
+
+  const loadFile = (payload) => {
+    if (!validSavedRecords(payload, 'busqueda-secuencial-bloques')) return { type: 'error', text: 'El archivo no corresponde a una búsqueda secuencial por bloques.' };
+    const nextCount = Number(payload.params?.count);
+    const nextDigits = Number(payload.params?.digits);
+    const unique = new Set(payload.records.map((record) => record.key));
+    if (!Number.isInteger(nextCount) || nextCount < 1 || payload.records.length > nextCount || ![1,2,3,4].includes(nextDigits) || unique.size !== payload.records.length || payload.records.some((record) => !validKey(record.key, nextDigits))) return { type: 'error', text: 'El archivo contiene una estructura inconsistente.' };
+    setCount(String(nextCount)); setDigits(String(nextDigits)); setRecords(payload.records); setResult(null); setMessage({ type: 'success', text: 'Estructura cargada correctamente.' });
+    return { type: 'success', text: 'Estructura cargada correctamente.' };
+  };
+
   const activeSlot = step?.slot ?? null;
   const activeBlock = step?.block ?? null;
 
@@ -99,14 +126,14 @@ export default function SequentialBlocksPage() {
             <section className="panel">
               <h2>Crear estructura</h2>
               <div className="form-grid">
-                <label>Tamaño de la estructura (N)<input type="number" min="1" step="1" inputMode="numeric" value={count} onChange={(event) => setCount(digitsOnly(event.target.value))} /></label>
-                <label>Tamaño de las claves<select value={digits} onChange={(event) => setDigits(event.target.value)}>{keySizeOptions.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+                <label>Tamaño de la estructura (N)<input type="number" min="1" step="1" inputMode="numeric" value={count} disabled={loaded} onChange={(event) => setCount(digitsOnly(event.target.value))} /></label>
+                <label>Tamaño de las claves<select value={digits} disabled={loaded} onChange={(event) => setDigits(event.target.value)}>{keySizeOptions.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
               </div>
               {message && <p className={`validation-message validation-message--${message.type}`} role="status">{message.text}</p>}
               <Button onClick={createFile}>Crear estructura</Button>
             </section>
             {loaded && (
-              <OperationsBlock insertedCount={records?.length ?? 0} total={Number(count) || 0} onInsert={insertManual} onGenerate={generate} onSearch={runSearch} onClear={clearFile} maxKeyLength={Number(digits)} />
+              <OperationsBlock insertedCount={records?.length ?? 0} total={Number(count) || 0} onInsert={insertManual} onGenerate={generate} onSearch={runSearch} onDelete={deleteRecord} onClear={clearFile} onSave={saveFile} onLoad={loadFile} maxKeyLength={4} manualMaxLength={4} />
             )}
             {result && <ExternalResult result={{ ...result, key: lastTarget }} timeMs={timeMs} />}
           </div>

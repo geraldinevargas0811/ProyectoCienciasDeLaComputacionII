@@ -3,7 +3,7 @@
 // bloque del "disco" (1 acceso de disco por bloque) y compara los registros
 // dentro del bloque en memoria.
 
-import { splitBlocks } from './fileBlocks';
+import { splitBlocks } from './fileBlocks.js';
 
 /**
  * Ejecuta la búsqueda secuencial con bloques y devuelve los pasos de la
